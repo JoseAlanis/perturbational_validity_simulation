@@ -1,0 +1,3 @@
+condition,pools,poolLeftFractionMean,poolLeftFractionMin,poolNearSaddleFractionMean,poolNearSaddleFractionMin,poolRightFractionMean,poolRightFractionMin,perturbedShareN2,perturbedShareN5,perturbedShareN20
+driven_calibration,400,0.4874124374553253,0.013581129378127233,0.030695139385275197,0.0,0.48189242315939956,0.015368120085775554,0.5,0.4,0.5
+passive_calibration,400,0.495650464617584,0.027877055039313797,0.004588098641887062,0.0,0.4997614367405289,0.11043602573266618,0.0,0.0,0.0

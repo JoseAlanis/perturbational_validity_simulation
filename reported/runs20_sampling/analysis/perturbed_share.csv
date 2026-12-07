@@ -1,0 +1,11 @@
+condition,nCal,draws,meanShare,shareZero,shareAll
+stratified_sampling,2,400,0.5,0.0,0.0
+stratified_sampling,3,400,0.6666666666666665,0.0,0.0
+stratified_sampling,5,400,0.4,0.0,0.0
+stratified_sampling,8,400,0.5,0.0,0.0
+stratified_sampling,20,400,0.5,0.0,0.0
+uniform_sampling,2,400,0.465,0.2825,0.2125
+uniform_sampling,3,400,0.45333333333333337,0.165,0.095
+uniform_sampling,5,400,0.47650000000000003,0.0375,0.015
+uniform_sampling,8,400,0.488125,0.0025,0.01
+uniform_sampling,20,400,0.4765,0.0,0.0

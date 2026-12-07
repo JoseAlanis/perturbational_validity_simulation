@@ -7,6 +7,15 @@ from dataclasses import dataclass
 import numpy as np
 
 
+#: Drift-target modes: analytical drift, or finite differences of the state.
+TARGET_MODE_NAMES: tuple[str, ...] = ("trueDrift", "finiteDifference")
+TARGET_MODES: tuple[str, ...] = tuple(name.lower() for name in TARGET_MODE_NAMES)
+#: Calibration sampling schemes.
+CAL_SAMPLING_METHODS: tuple[str, ...] = ("stratified", "uniform")
+#: Calibration-episode inputs.
+CAL_INPUT_MODES: tuple[str, ...] = ("driven", "passive")
+
+
 @dataclass(frozen=True)
 class Config:
     """Simulation settings."""
@@ -45,6 +54,14 @@ class Config:
     cal_pulse_amplitude_range: tuple[float, float] = (-1.70, 1.70)
     cal_input_noise_sd: float = 0.08
     cal_perturbed_fraction: float = 0.50
+    #: "stratified": about cal_perturbed_fraction of each calibration set from
+    #: periods with |u| > 0.15 (primary design); "uniform": a simple random
+    #: sample of the calibration pool, with no stratification.
+    cal_sampling: str = "stratified"
+    #: "driven": calibration episodes with random pulses and input noise
+    #: (primary design); "passive": the same episodes with exactly zero input,
+    #: an idealised passive-calibration control.
+    cal_input: str = "driven"
 
     # Held-out test perturbation.
     test_pulse_start: int = 430  # one-based; `pulse_window` converts
@@ -63,6 +80,30 @@ class Config:
     state_clip: float = 2.3
     example_subject: int = 0
     example_calibration_index: int = 5  # selects 20 calibration samples
+
+    def __post_init__(self) -> None:
+        # Validation only; adds no field, so the cached configuration JSON and
+        # every primary result are unchanged.
+        if self.cal_input not in CAL_INPUT_MODES:
+            raise ValueError(
+                f"unknown cal_input {self.cal_input!r}; "
+                f"expected one of {', '.join(CAL_INPUT_MODES)}"
+            )
+        if self.cal_sampling not in CAL_SAMPLING_METHODS:
+            raise ValueError(
+                f"unknown cal_sampling {self.cal_sampling!r}; "
+                f"expected one of {', '.join(CAL_SAMPLING_METHODS)}"
+            )
+        if self.target_mode.lower() not in TARGET_MODES:
+            raise ValueError(
+                f"unknown target_mode {self.target_mode!r}; "
+                f"expected one of {', '.join(TARGET_MODE_NAMES)}"
+            )
+
+    @property
+    def uses_oracle_drift(self) -> bool:
+        """Whether supervision uses the analytical drift rather than increments."""
+        return self.target_mode.lower() == "truedrift"
 
     @property
     def test_amplitude_grid(self) -> np.ndarray:
@@ -122,6 +163,10 @@ class OptConfig:
     weight_decay: float = 1e-5
     embedding_penalty: float = 1e-3
     gradient_clip: float = 5.0
+    #: Full-batch epochs for the MLP fitted from scratch on one calibration set.
+    #: Uses full_adaptation_learning_rate. Fixed from the calibration-loss
+    #: convergence pilot (pilot_scratch_mlp.py), never from evaluation scores.
+    scratch_mlp_epochs: int = 5500  # pilot_scratch_mlp.py: largest T99 5180, rounded up
 
 
 @dataclass(frozen=True)
@@ -172,4 +217,20 @@ METRIC_NAMES: tuple[str, ...] = (
     "transitionProbabilityRMSEModelSaddle",
     "transitionProbabilityRMSECommonSaddle",
     "maxAbsState",
+    "boundaryFractionRollouts",
+    "boundaryFractionOccupancy",
+    "boundaryFractionResponse",
+    "boundaryFractionDose",
+    "meanTrajectoryRMSE",
+    "meanTrajectoryRMSE200",
+    "invariantJSUnsmoothed",
+    "responseJSUnsmoothed",
+    "boundaryFractionMeanTrajectory",
+)
+
+#: Metrics that `check_regression.py` requires a rerun of the primary pipeline
+#: to reproduce exactly. The state-boundary diagnostics are exempt.
+REGRESSION_METRIC_NAMES: tuple[str, ...] = tuple(
+    name for name in METRIC_NAMES
+    if name != "maxAbsState" and not name.startswith("boundaryFraction")
 )

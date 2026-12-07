@@ -1,9 +1,10 @@
 """Simulate and evaluate perturbational validity across participant models.
 
-This is a translation of a reference MATLAB implementation and keeps its
-numerical conventions: standard deviations are sample estimates, per-condition
-seeds are derived from the calibration size, and indices are zero-based unless a
-field documents otherwise.
+The package extends the MATLAB prototype of the simulation. Standard
+deviations are sample estimates, and indices are zero-based unless a field
+documents otherwise. The primary pipeline seeds its random streams with
+integers, and the repeated-run analyses derive theirs from the run seed and
+purpose.
 
 Every reported default lives in `config.py`. The generating system and its
 integration are in `dynamics.py`, the shared network and baseline in `model.py`,

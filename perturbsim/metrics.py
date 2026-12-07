@@ -25,12 +25,6 @@ def recover_potential(drift_fn: DriftFn, x_grid: np.ndarray) -> np.ndarray:
     return v - v.min()
 
 
-def align_potential_offset_only(v: np.ndarray) -> np.ndarray:
-    """Remove the arbitrary additive constant; shape is left untouched."""
-    v = np.asarray(v).ravel()
-    return v - v.min()
-
-
 @dataclass(frozen=True)
 class LandscapeFeatures:
     """Minima, saddle and barrier height of an energy landscape."""
@@ -128,21 +122,61 @@ def empirical_probability(
     return prob / prob.sum()
 
 
+def _as_distribution(values: np.ndarray, name: str) -> np.ndarray:
+    """Validate a non-negative mass vector and normalise it to sum to one."""
+    values = np.asarray(values, dtype=float).ravel()
+    if values.size == 0:
+        raise ValueError(f"{name} is empty")
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"{name} contains non-finite values")
+    if np.any(values < 0):
+        raise ValueError(f"{name} contains negative mass")
+    total = values.sum()
+    if total <= 0:
+        raise ValueError(f"{name} has no mass")
+    return values / total
+
+
+def _relative_entropy_terms(p: np.ndarray, q: np.ndarray) -> float:
+    """Sum of p log(p/q) over the support of p, with 0 log 0 = 0.
+
+    Restricting to p > 0 implements the convention exactly. When p has no empty
+    bins the mask selects every element, so the sum is bit-identical to the
+    unrestricted expression.
+    """
+    support = p > 0
+    return float(np.sum(p[support] * np.log(p[support] / q[support])))
+
+
 def kl_divergence(p: np.ndarray, q: np.ndarray) -> float:
-    p = np.asarray(p, dtype=float).ravel()
-    q = np.asarray(q, dtype=float).ravel()
-    p = p / p.sum()
-    q = q / q.sum()
-    return float(np.sum(p * np.log(p / q)))
+    """Kullback-Leibler divergence KL(p || q); infinite if q misses p's support."""
+    p = _as_distribution(p, "p")
+    q = _as_distribution(q, "q")
+    if p.shape != q.shape:
+        raise ValueError("p and q must have the same number of bins")
+    if np.any((p > 0) & (q == 0)):
+        return float("inf")
+    return _relative_entropy_terms(p, q)
 
 
 def js_divergence(p: np.ndarray, q: np.ndarray) -> float:
-    p = np.asarray(p, dtype=float).ravel()
-    q = np.asarray(q, dtype=float).ravel()
-    p = p / p.sum()
-    q = q / q.sum()
+    """Jensen-Shannon divergence in nats; finite and at most log 2 for any p, q.
+
+    The mixture m is positive wherever p or q is, so both relative-entropy
+    terms are finite without any smoothing of the inputs.
+    """
+    p = _as_distribution(p, "p")
+    q = _as_distribution(q, "q")
+    if p.shape != q.shape:
+        raise ValueError("p and q must have the same number of bins")
     m = 0.5 * (p + q)
-    return float(0.5 * np.sum(p * np.log(p / m)) + 0.5 * np.sum(q * np.log(q / m)))
+    return 0.5 * _relative_entropy_terms(p, m) + 0.5 * _relative_entropy_terms(q, m)
+
+
+def boundary_fraction(x: np.ndarray, clip: float) -> float:
+    """Fraction of simulated states sitting on the imposed state boundary."""
+    x = np.asarray(x, dtype=float)
+    return float(np.mean(np.abs(x) >= clip))
 
 
 def mean_response_js_divergence(
@@ -189,9 +223,18 @@ def transition_probability_curve(
     sigma: float,
     n_replicates: int,
     seed: int,
-) -> np.ndarray:
-    """Stochastic transition probability as a function of pulse amplitude."""
+    return_diagnostics: bool = False,
+):
+    """Stochastic transition probability as a function of pulse amplitude.
+
+    With ``return_diagnostics`` the result is ``(curve, max_abs_state,
+    boundary_fraction)`` over every simulated dose-grid state, so the
+    state-boundary diagnostic covers the dose-transition metric as well.
+    """
     curve = np.zeros(cfg.test_amplitude_grid.size)
+    max_abs = 0.0
+    at_boundary = 0
+    n_states = 0
     for k, amplitude in enumerate(cfg.test_amplitude_grid):
         ensemble = simulate_ensemble(
             drift_fn,
@@ -203,6 +246,12 @@ def transition_probability_curve(
             seed + k + 1,
         )
         curve[k] = ensemble_transition_probability(ensemble, saddle)
+        if return_diagnostics:
+            max_abs = max(max_abs, float(np.max(np.abs(ensemble))))
+            at_boundary += int(np.sum(np.abs(ensemble) >= cfg.state_clip))
+            n_states += ensemble.size
+    if return_diagnostics:
+        return curve, max_abs, at_boundary / n_states
     return curve
 
 

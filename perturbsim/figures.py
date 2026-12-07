@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import warnings
 from pathlib import Path
 
 import matplotlib
@@ -10,13 +11,15 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 from matplotlib.ticker import MultipleLocator
 import numpy as np
 
-from .config import Config, Palette
+from .config import METRIC_NAMES, Config, Palette
 from .dynamics import (
-    make_calibration_input, simulate_subject, true_drift, true_potential,
+    simulate_calibration_episodes, true_drift, true_potential,
 )
 from .metrics import ensemble_band
 
@@ -31,8 +34,14 @@ PANEL_BG = "#FCFDFE"
 PANEL_EDGE = "#8C949D"
 #: Opacity for overlapping pretraining series.
 SERIES_ALPHA = 0.72
-#: x ticks for the learning curves, on a log axis spanning 2 to 100 samples
-LEARNING_CURVE_TICKS = (2, 5, 10, 20, 50, 100)
+#: Figure 4 box plots, in decades of the log x axis: offset between the models
+#: at one calibration size, half width of a box, half range of the point jitter.
+BOX_DODGE = 0.052
+BOX_HALF_WIDTH = 0.019
+BOX_JITTER = 0.023
+BOX_POINT_SIZE = 2.2
+#: Smallest value drawn on the log axes of Figure 4; see ``_plot_box_curve``.
+LOG_FLOOR = 1e-8
 #: Shared state-axis ticks and limits.
 STATE_TICKS = (-2, -1, 0, 1, 2)
 STATE_LIM = (-2.08, 2.08)
@@ -207,7 +216,7 @@ def make_main_figure(
     palette: Palette,
     output_dir: Path,
 ) -> None:
-    """Figure 3: mechanistic validation in a single held-out system."""
+    """Figure 3: validation of the dynamics in a single held-out system."""
     fig = plt.figure(figsize=METRICS_FIGURE_SIZE, constrained_layout=True)
     grid = fig.add_gridspec(2, 3, height_ratios=(1.24, 1.28))
     axes = np.empty((2, 3), dtype=object)
@@ -245,19 +254,13 @@ def make_main_figure(
     episode_gap = 1.5
     episode_span = cfg.test_steps * cfg.dt
     fit_episode_length = cfg.test_steps - 1
-    episode_states = []
-    episode_inputs = []
+    episode_states, episode_inputs = simulate_calibration_episodes(
+        example["params"], cfg, calibration_rng
+    )
     episode_times = []
     for episode in range(cfg.calibration_episodes):
-        u_episode = make_calibration_input(cfg.test_steps, cfg, calibration_rng)
-        initial_basin = -1.0 if episode % 2 == 0 else 1.0
-        x_episode = simulate_subject(
-            example["params"], u_episode, cfg, initial_basin, calibration_rng
-        )
         offset = episode * (episode_span + episode_gap)
         episode_times.append(offset + np.arange(cfg.test_steps) * cfg.dt)
-        episode_states.append(x_episode)
-        episode_inputs.append(u_episode)
 
     h_state = None
     for episode_time, x_episode in zip(episode_times, episode_states):
@@ -298,7 +301,7 @@ def make_main_figure(
         )
         h_input = h_input or line
     input_values = np.concatenate(episode_inputs)
-    input_span = np.ptp(input_values)
+    input_span = max(np.ptp(input_values), 0.1)
     ax_input.set_ylim(
         input_values.min() - 0.14 * input_span,
         input_values.max() + 0.14 * input_span,
@@ -306,10 +309,9 @@ def make_main_figure(
     ax_input.set_ylabel("Input, $u$")
     ax_input.set_xlabel("$t$")
 
-    gap_start = episode_times[0][-1]
-    gap_end = episode_times[1][0]
-    ax.axvspan(gap_start, gap_end, color="#EEF1F4", zorder=0)
-    ax_input.axvspan(gap_start, gap_end, color="#EEF1F4", zorder=0)
+    for previous, following in zip(episode_times, episode_times[1:]):
+        ax.axvspan(previous[-1], following[0], color="#EEF1F4", zorder=0)
+        ax_input.axvspan(previous[-1], following[0], color="#EEF1F4", zorder=0)
     for number, episode_time in enumerate(episode_times, start=1):
         ax.text(
             np.mean([episode_time[0], episode_time[-1]]), 0.98,
@@ -518,48 +520,98 @@ def make_main_figure(
     export_figure(fig, output_dir, "Figure_3_mechanistic_validation")
 
 
-def _plot_learning_curve(ax, cfg: Config, metric: dict, palette: Palette) -> None:
-    """Plot a log-log learning curve with positive error-bar bounds."""
-    styles = ["--o", ":s", "-d"]
-    widths = [2.0, 2.2, 2.5]
-    faces = ["white", "white", palette.perturb]
+def log_axis_limits(values: np.ndarray, lower: np.ndarray, upper: np.ndarray):
+    """Limits for a log axis that do not stretch to reach near-zero bar ends.
 
+    The range spans the means, upper bar ends and lower bar ends capped at
+    20% of the mean, with matplotlib's default 5% margin in log space. Error
+    bars are drawn at full length: a lower end below the range, or at or below
+    zero, runs off the bottom of the axis instead of being shortened.
+    """
+    values, lower, upper = (np.ravel(np.asarray(a, dtype=float)) for a in (values, lower, upper))
+    floor = values - np.minimum(lower, 0.8 * values)
+    ends = np.concatenate([values, floor, values + upper])
+    ends = ends[np.isfinite(ends) & (ends > 0)]
+    lo, hi = np.log10(ends.min()), np.log10(ends.max())
+    margin = 0.05 * (hi - lo) if hi > lo else 0.5
+    return 10 ** (lo - margin), 10 ** (hi + margin)
+
+
+def _plot_box_curve(ax, cfg: Config, values: np.ndarray, palette: Palette,
+                    zero_floor: float | None = None) -> None:
+    """Dodged box plots of one metric against calibration size, systems behind.
+
+    ``values`` is (n_systems, n_calibration_sizes, n_models). At each size the
+    three models sit side by side, offset in log x. A box spans the
+    interquartile range across systems with a bar at the median, a thin line
+    joins the medians, and every system is a jittered point behind the boxes.
+    No whiskers are drawn because all points are shown.
+
+    A log axis cannot show zero, so values at or below ``zero_floor`` are
+    drawn at it. By default (``None``) the floor sits just below the smallest
+    positive value of the panel (that value divided by three, never below
+    ``LOG_FLOOR``), which puts exact zeros in a row at the lower edge instead
+    of stretching the axis. This affects positions only: the median and the
+    quartiles are computed from the raw values and floored afterwards.
+
+    The jitter uses its own fixed generator, so the files are reproducible
+    and no simulation stream is touched.
+    """
+    styles = ["--", ":", "-"]
+    sizes = np.asarray(cfg.calibration_sizes, dtype=float)
+    if zero_floor is None:
+        positive = values[np.isfinite(values) & (values > 0)]
+        zero_floor = max(LOG_FLOOR, positive.min() / 3) if positive.size else LOG_FLOOR
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN cells
+        q1, median, q3 = (np.maximum(q, zero_floor) for q in
+                          np.nanpercentile(values, [25, 50, 75], axis=0))
+    shown = np.maximum(values, zero_floor)               # display only; NaN stays NaN
+    rng = np.random.default_rng(0)
     for m in range(3):
-        y = np.maximum(metric["mean"][:, m], 1e-8)
-        sem = np.maximum(metric["sem"][:, m], 0.0)
-        lower = np.minimum(sem, 0.80 * y)
-        ax.errorbar(
-            cfg.calibration_sizes,
-            y,
-            yerr=np.vstack([lower, sem]),
-            fmt=styles[m],
-            color=palette.model_colors[m],
-            lw=widths[m],
-            ms=5.5,
-            mfc=faces[m],
-            capsize=3.5,
-            alpha=SERIES_ALPHA,
-        )
+        color = palette.model_colors[m]
+        offset = (m - 1) * BOX_DODGE
+        centres = sizes * 10 ** offset
+        jitter = 10 ** (offset + rng.uniform(-BOX_JITTER, BOX_JITTER, size=shown.shape[:2]))
+        ax.plot((sizes[None, :] * jitter).ravel(), shown[:, :, m].ravel(), "o",
+                color=color, ms=BOX_POINT_SIZE, alpha=0.30, mew=0, zorder=1)
+        ax.plot(centres, median[:, m], styles[m], color=color, lw=1.1, alpha=0.9, zorder=2)
+        for k, size in enumerate(sizes):
+            left = size * 10 ** (offset - BOX_HALF_WIDTH)
+            right = size * 10 ** (offset + BOX_HALF_WIDTH)
+            if q3[k, m] > q1[k, m]:
+                ax.add_patch(Rectangle(
+                    (left, q1[k, m]), right - left, q3[k, m] - q1[k, m],
+                    fc=to_rgba(color, 0.22), ec=color, lw=0.8, zorder=3))
+            ax.plot([left, right], [median[k, m]] * 2, color=color, lw=1.9,
+                    solid_capstyle="butt", zorder=4)
 
     ax.set_xscale("log")
-    ax.set_yscale(cfg.learning_curve_yscale)
-    # Use sparse round-number ticks on the log axis.
-    ticks = [t for t in LEARNING_CURVE_TICKS
-             if min(cfg.calibration_sizes) <= t <= max(cfg.calibration_sizes)]
-    ax.set_xticks(ticks)
-    ax.set_xticklabels([str(t) for t in ticks])
+    ax.set_yscale("log")
+    lo, hi = np.log10(np.nanmin(shown)), np.log10(np.nanmax(shown))
+    margin = 0.05 * (hi - lo) if hi > lo else 0.5
+    ax.set_ylim(10 ** (lo - margin), 10 ** (hi + margin))
+    ax.set_xticks(sizes)
+    ax.set_xticklabels([str(int(size)) for size in sizes])
+    ax.tick_params(axis="x", labelsize=6.3)
     ax.minorticks_off()
-    ax.set_xlim(min(cfg.calibration_sizes) * 0.85, max(cfg.calibration_sizes) * 1.15)
-    if cfg.learning_curve_yscale == "log":
-        log_yticks(ax)
+    ax.set_xlim(sizes.min() * 10 ** (-2.3 * BOX_DODGE), sizes.max() * 10 ** (2.3 * BOX_DODGE))
+    log_yticks(ax)
 
 
 def make_metrics_figure(
-    cfg: Config, summary: dict, palette: Palette, output_dir: Path
+    cfg: Config, results: dict, palette: Palette, output_dir: Path,
+    base_name: str = "Figure_4_few_shot_metrics",
+    zero_floor: float | None = None,
 ) -> None:
-    """Figure 4: few-shot transfer across complementary validation criteria."""
+    """Figure 4: few-shot transfer across complementary validation criteria.
+
+    ``results`` holds the per-system arrays, one per metric, as returned by
+    the evaluation; the figure shows every held-out system. ``zero_floor`` is
+    passed to the panels (see ``_plot_box_curve``).
+    """
     panels = [
-        ("passiveRMSE", "Trajectory Accuracy", "Passive rollout RMSE"),
+        ("meanTrajectoryRMSE", "Trajectory Accuracy", "Ensemble-mean trajectory RMSE"),
         ("flowRMSE", "Controlled Flow", "Controlled flow RMSE"),
         ("invariantJS", "State Occupancy", "Finite-run occupancy JS"),
         ("responseJS", "Response Spread", "Response-distribution JS"),
@@ -576,25 +628,38 @@ def make_metrics_figure(
 
     for k, (name, group, ylabel) in enumerate(panels):
         ax = axes.flat[k]
-        _plot_learning_curve(ax, cfg, summary[name], palette)
+        _plot_box_curve(ax, cfg, results[name], palette, zero_floor)
         ax.set_xlabel("Calibration samples")
         ax.set_ylabel(ylabel)
         panel_title(ax, chr(ord("a") + k), group)
 
     metric_handles = [
-        Line2D([0], [0], color=palette.scratch, lw=2.0, ls="--", marker="o",
-               markerfacecolor="white"),
-        Line2D([0], [0], color=palette.passive, lw=2.0, ls=":", marker="s",
-               markerfacecolor="white"),
-        Line2D([0], [0], color=palette.perturb, lw=2.0, ls="-", marker="d",
-               markerfacecolor=palette.perturb),
+        Line2D([0], [0], color=color, lw=1.2, ls=style, marker="s", ms=6.5,
+               markerfacecolor=to_rgba(color, 0.22), markeredgecolor=color,
+               markeredgewidth=0.8)
+        for color, style in zip(palette.model_colors, ("--", ":", "-"))
     ]
+    metric_handles.append(
+        Line2D([0], [0], color="0.35", lw=0, marker="o", ms=3.0, alpha=0.5,
+               markeredgewidth=0))
     fig.legend(
-        metric_handles, palette.model_labels, loc="outside lower center",
-        ncol=3, fontsize=8.0, handlelength=2.3, columnspacing=1.7,
+        metric_handles, [*palette.model_labels, "Held-out system"],
+        loc="outside lower center", ncol=4, fontsize=7.8, handlelength=2.3,
+        columnspacing=1.5,
     )
 
-    export_figure(fig, output_dir, "Figure_4_few_shot_metrics")
+    export_figure(fig, output_dir, base_name)
+
+
+def make_target_mode_figure(
+    cfg: Config,
+    results: dict,
+    palette: Palette,
+    output_dir: Path,
+    base_name: str = "Figure_S3_finite_difference_targets",
+) -> None:
+    """Figure S3: the Figure 4 layout for a run under another target mode."""
+    make_metrics_figure(cfg, results, palette, output_dir, base_name=base_name)
 
 
 def make_coverage_figure(
@@ -611,8 +676,6 @@ def make_coverage_figure(
         1, 3, figsize=(FIGURE_WIDTH, 8.8 * CM), constrained_layout=True
     )
     fig.set_constrained_layout_pads(w_pad=6 / 72, wspace=0.10)
-    title_size = 10.0
-
     ax = axes[0]
     edges = cfg.density_edges
     # Draw both coverage distributions with equal visual weight.
@@ -697,7 +760,19 @@ def write_summary_table(cfg: Config, summary: dict, output_dir: Path) -> Path:
         ("TransitionProbabilityRMSEModelSaddle", "transitionProbabilityRMSEModelSaddle"),
         ("TransitionProbabilityRMSECommonSaddle", "transitionProbabilityRMSECommonSaddle"),
         ("MaxAbsState", "maxAbsState"),
+        ("BoundaryFractionRollouts", "boundaryFractionRollouts"),
+        ("BoundaryFractionOccupancy", "boundaryFractionOccupancy"),
+        ("BoundaryFractionResponse", "boundaryFractionResponse"),
+        ("BoundaryFractionDose", "boundaryFractionDose"),
+        ("MeanTrajectoryRMSE", "meanTrajectoryRMSE"),
+        ("MeanTrajectoryRMSE200", "meanTrajectoryRMSE200"),
+        ("InvariantJSUnsmoothed", "invariantJSUnsmoothed"),
+        ("ResponseJSUnsmoothed", "responseJSUnsmoothed"),
+        ("BoundaryFractionMeanTrajectory", "boundaryFractionMeanTrajectory"),
     ]
+    missing = set(METRIC_NAMES) - {key for _, key in columns}
+    if missing:
+        raise ValueError(f"summary table has no column for: {', '.join(sorted(missing))}")
 
     palette = Palette()
     with path.open("w", newline="") as handle:
@@ -715,8 +790,33 @@ def write_summary_table(cfg: Config, summary: dict, output_dir: Path) -> Path:
     return path
 
 
+def write_distribution_table(cfg: Config, summary: dict, output_dir: Path) -> Path:
+    """Long-format table: mean, SEM, median and quartiles for every metric.
+
+    One row per (calibration size, model, metric); ``N`` is the number of
+    held-out systems with a defined value.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / "summary_metrics_distribution.csv"
+    palette = Palette()
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["CalibrationSamples", "Model", "Metric", "N",
+                         "Mean", "SEM", "Median", "Q1", "Q3"])
+        for ci, n_cal in enumerate(cfg.calibration_sizes):
+            for m, model_name in enumerate(palette.model_names):
+                for metric in METRIC_NAMES:
+                    s = summary[metric]
+                    writer.writerow([n_cal, model_name, metric, int(s["n"][ci, m]),
+                                     *(s[k][ci, m] for k in ("mean", "sem", "median", "q1", "q3"))])
+    return path
+
+
 __all__ = [
     "apply_style",
+    "make_target_mode_figure",
+    "write_distribution_table",
     "export_figure",
     "make_main_figure",
     "make_metrics_figure",

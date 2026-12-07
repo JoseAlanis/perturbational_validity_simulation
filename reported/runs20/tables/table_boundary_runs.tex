@@ -1,0 +1,34 @@
+\begin{table*}[!t]
+\caption{\textbf{State-boundary diagnostic for the repeated runs.}
+Number of the 400 fits per cell (20 runs of 20 held-out systems) in which a
+model reached the imposed state boundary $|x|=2.3$ in either of the two
+ensembles simulated under a pulse, for the calibration-held-out pulse of
+amplitude 2.25 and the out-of-support pulse of amplitude 3.00
+(2.25 / 3.00). The two ensembles of a pulse use different innovations, so these per-pulse counts are unions, and per-ensemble counts accompany the code output.
+The true system never reached the boundary (largest state 2.02).
+Ablation models were run with oracle targets only.}
+\label{tab:supp-boundary-runs}
+\centering
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccc}
+\toprule
+\textbf{Model} & \textbf{$n_{\mathrm{cal}}=2$} & \textbf{$n_{\mathrm{cal}}=5$} & \textbf{$n_{\mathrm{cal}}=20$} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Oracle targets}} \\
+Cubic from scratch & 240 / 242 & 18 / 26 & 0 / 0 \\
+MLP from scratch & 326 / 338 & 224 / 255 & 40 / 104 \\
+Passive, embedding only & 80 / 80 & 67 / 65 & 51 / 51 \\
+Passive, full adaptation & 202 / 226 & 227 / 278 & 223 / 284 \\
+State coverage only & 118 / 134 & 86 / 110 & 80 / 105 \\
+Input excitation only & 96 / 228 & 137 / 240 & 133 / 247 \\
+Perturbational & 0 / 0 & 0 / 0 & 0 / 0 \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Finite-difference targets}} \\
+Cubic from scratch & 257 / 259 & 185 / 197 & 82 / 94 \\
+MLP from scratch & 330 / 345 & 287 / 303 & 259 / 278 \\
+Passive, embedding only & 160 / 162 & 135 / 137 & 134 / 130 \\
+Passive, full adaptation & 293 / 302 & 318 / 335 & 322 / 341 \\
+Perturbational & 19 / 36 & 12 / 28 & 4 / 14 \\
+\bottomrule
+\end{tabular*}
+\end{table*}

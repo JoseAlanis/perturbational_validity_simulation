@@ -96,6 +96,29 @@ def save_results(
     return path
 
 
+def config_mismatches(cached: dict, expected_cfg: Config) -> list[str]:
+    """Field-wise comparison of a cached configuration with the expected one.
+
+    A setting present in the cache must equal the expected value. A setting
+    added to `Config` after the cache was written is accepted only if the
+    expected configuration holds it at its default, which is what the cached
+    run implicitly used.
+    """
+    wanted = json.loads(json.dumps(asdict(expected_cfg), sort_keys=True))
+    defaults = json.loads(json.dumps(asdict(Config()), sort_keys=True))
+    problems = []
+    for key in sorted(set(cached) | set(wanted)):
+        if key not in wanted:
+            problems.append(f"{key} is cached but is no longer a Config field")
+        elif key not in cached:
+            if wanted[key] != defaults[key]:
+                problems.append(f"{key} = {wanted[key]!r} was added after this cache, "
+                                f"which used the default {defaults[key]!r}")
+        elif cached[key] != wanted[key]:
+            problems.append(f"{key}: cached {cached[key]!r}, expected {wanted[key]!r}")
+    return problems
+
+
 def load_results(path: Path, expected_cfg: Config | None = None) -> dict:
     """Read a results bundle and optionally verify its simulation settings."""
     with np.load(Path(path)) as data:
@@ -105,9 +128,18 @@ def load_results(path: Path, expected_cfg: Config | None = None) -> dict:
             )
         config_json = str(data["configJson"])
         if expected_cfg is not None:
-            expected = json.dumps(asdict(expected_cfg), sort_keys=True)
-            if config_json != expected:
-                raise ValueError("results cache configuration does not match this run")
+            problems = config_mismatches(json.loads(config_json), expected_cfg)
+            if problems:
+                raise ValueError(
+                    "results cache configuration does not match this run; "
+                    + "; ".join(problems)
+                )
+        missing = [name for name in METRIC_NAMES if f"results__{name}" not in data]
+        if missing:
+            raise ValueError(
+                "results cache predates the current metric set (missing "
+                f"{', '.join(missing)}); rerun the simulation into a fresh directory"
+            )
         results = {name: data[f"results__{name}"] for name in METRIC_NAMES}
 
         example: dict = {}

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import NetConfig, OptConfig
-from .dynamics import Dataset, DriftFn, Scale
+from .dynamics import Dataset, DriftFn, Scale, standardise
 
 _ADAM_BETA1 = 0.9
 _ADAM_BETA2 = 0.999
@@ -244,28 +244,105 @@ def adapt_full_model(
     return adapted, adapted.E[:, 0].copy()
 
 
+#: Identity standardisation: the scratch MLP works in physical coordinates, so
+#: no population-derived scaling can reach it.
+IDENTITY_SCALE = Scale(x_mean=0.0, x_std=1.0, u_mean=0.0, u_std=1.0, y_mean=0.0, y_std=1.0)
+
+
+def physical_dataset(x: np.ndarray, u: np.ndarray, y: np.ndarray) -> Dataset:
+    """A new calibration dataset in physical coordinates (identity scaling).
+
+    Always a fresh object, so the dataset shared by the pretrained comparators,
+    which carries population scaling, is never touched.
+    """
+    data = Dataset(
+        x=np.array(x, dtype=float), u=np.array(u, dtype=float),
+        y=np.array(y, dtype=float), subject=np.zeros(np.size(x), dtype=int),
+    )
+    return standardise(data, IDENTITY_SCALE)
+
+
+def fit_scratch_mlp(
+    net: NetConfig,
+    cal: Dataset,
+    opt: OptConfig,
+    rng: np.random.Generator,
+    epochs: int | None = None,
+    loss_every: int = 0,
+) -> tuple[SharedModel, np.ndarray, np.ndarray]:
+    """Fit the shared architecture from random initialisation on one calibration set.
+
+    Every parameter, including the single embedding column, starts from the
+    initialisation drawn with ``rng`` and is fitted on ``cal`` alone, full batch,
+    with the optimiser and regularisation of the full-network passive control.
+    ``cal`` must be identity-scaled (see `physical_dataset`).
+
+    The returned parameters are the iterate with the lowest calibration
+    objective seen during training, not the last one. Full-batch Adam on a
+    handful of points shows transient loss spikes long after convergence, so
+    the last iterate is occasionally a much worse fit than the run achieved;
+    selecting on calibration loss avoids evaluating an iterate during a
+    transient optimisation spike, without using any evaluation data. It
+    guarantees the lowest regularised calibration objective seen during
+    training, not better held-out performance, particularly with noisy
+    targets. Returns the model, its embedding, and the raw
+    calibration-loss history recorded every ``loss_every`` epochs plus once
+    after the last update (empty if 0).
+    """
+    if cal.xs is None or not (
+        np.array_equal(cal.xs, cal.x)
+        and np.array_equal(cal.us, cal.u)
+        and np.array_equal(cal.ys, cal.y)
+    ):
+        raise ValueError("fit_scratch_mlp needs an identity-scaled dataset; use physical_dataset")
+    model = initialise_shared_model(net, 1, rng)
+    subjects = np.zeros(cal.xs.size, dtype=int)
+    n_epochs = opt.scratch_mlp_epochs if epochs is None else int(epochs)
+    history = []
+    best_loss, best_params = np.inf, None
+    for epoch in range(n_epochs):
+        loss, grads = _shared_loss_and_gradients(model, cal.xs, cal.us, cal.ys, subjects, opt)
+        if loss < best_loss:
+            best_loss = loss
+            best_params = {k: np.array(v, copy=True) for k, v in model.to_dict().items()}
+        if loss_every and epoch % loss_every == 0:
+            history.append(loss)
+        grads = _clip_gradients(grads, opt.gradient_clip)
+        model = _adam_update(model, grads, opt.full_adaptation_learning_rate)
+    final_loss = _shared_loss_and_gradients(model, cal.xs, cal.us, cal.ys, subjects, opt)[0]
+    if loss_every:
+        history.append(final_loss)
+    if final_loss < best_loss or best_params is None:
+        best_params = {k: np.array(v, copy=True) for k, v in model.to_dict().items()}
+    best = SharedModel.from_dict(best_params)
+    return best, best.E[:, 0].copy(), np.asarray(history)
+
+
+def scratch_mlp_drift_fn(model: SharedModel, e: np.ndarray) -> DriftFn:
+    """Physical-coordinate drift callable for the scratch MLP."""
+    return shared_drift_fn(model, e, IDENTITY_SCALE)
+
+
+def _cubic_features(x: np.ndarray, u: np.ndarray) -> np.ndarray:
+    """Cubic baseline design in physical coordinates."""
+    x = np.asarray(x).ravel()
+    u = np.asarray(u).ravel()
+    return np.column_stack([np.ones(x.size), x, x**2, x**3, u])
+
+
 def fit_cubic_scratch_model(cal: Dataset) -> np.ndarray:
     """Fit a ridge-regularised cubic drift in physical coordinates.
 
     Raw values keep this genuinely from-scratch: regularisation does not depend
     on scaling estimated from population data.
     """
-    x = np.asarray(cal.x).ravel()
-    u = np.asarray(cal.u).ravel()
-    design = np.column_stack([np.ones(x.size), x, x**2, x**3, u])
+    design = _cubic_features(cal.x, cal.u)
 
     lam = 1e-4
     penalty = np.diag([0.0, 1.0, 1.0, 1.0, 1.0])
     return np.linalg.solve(
         design.T @ design + lam * penalty, design.T @ np.asarray(cal.y).ravel()
     )
-
-
-def _cubic_predict_standardised(beta: np.ndarray, xs: np.ndarray, us: np.ndarray):
-    xs = np.asarray(xs).ravel()
-    us = np.asarray(us).ravel()
-    design = np.column_stack([np.ones(xs.size), xs, xs**2, xs**3, us])
-    return design @ beta
 
 
 def _shared_predict_standardised(
@@ -288,7 +365,7 @@ def cubic_drift_fn(beta: np.ndarray) -> DriftFn:
     """
 
     def drift(x, u):
-        return _cubic_predict_standardised(beta, np.asarray(x), np.asarray(u))
+        return _cubic_features(x, u) @ beta
 
     return drift
 

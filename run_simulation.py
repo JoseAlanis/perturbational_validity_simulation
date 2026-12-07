@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
 from perturbsim import METRIC_NAMES, Config, NetConfig, OptConfig, Palette
+from perturbsim.config import TARGET_MODE_NAMES
 from perturbsim.dynamics import (
     Scale,
     generate_population_dataset,
@@ -33,19 +35,22 @@ from perturbsim.figures import (
     make_coverage_figure,
     make_main_figure,
     make_metrics_figure,
+    write_distribution_table,
     write_summary_table,
 )
 from perturbsim.model import initialise_shared_model, train_shared_model
 from perturbsim.storage import RESULTS_FILENAME, load_results, save_results
 
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "results" / "simulation"
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "results" / "primary"
 
 
 def _worker(task):
     """Evaluate one held-out subject; top level so it can be sent to a process pool."""
-    index, params, passive_model, perturb_model, cfg, opt, scale, keep_example = task
+    (index, params, passive_model, perturb_model, cfg, opt, scale, keep_example,
+     repeats, repeat_sizes) = task
     return index, evaluate_one_subject(
-        index, params, passive_model, perturb_model, cfg, opt, scale, keep_example
+        index, params, passive_model, perturb_model, cfg, opt, scale, keep_example,
+        repeats, repeat_sizes,
     )
 
 
@@ -55,8 +60,13 @@ def simulate(
     opt: OptConfig,
     output_dir: Path,
     workers: int | None,
+    calibration_repeats: int = 0,
+    repeat_sizes: tuple[int, ...] = (2, 3, 5),
 ) -> dict:
     """Run the whole pipeline and cache the results."""
+    missing = [n for n in repeat_sizes if n not in cfg.calibration_sizes]
+    if calibration_repeats and missing:
+        raise ValueError(f"repeat sizes not in the calibration sizes: {missing}")
     started = time.time()
     rng = np.random.default_rng(cfg.seed)
 
@@ -108,9 +118,12 @@ def simulate(
             opt,
             scale,
             s == cfg.example_subject,
+            calibration_repeats,
+            tuple(repeat_sizes) if calibration_repeats else (),
         )
         for s in range(cfg.test_subjects)
     ]
+    repeat_results = {}
 
     print(f"\nEvaluating {cfg.test_subjects} unseen subjects...", flush=True)
 
@@ -119,6 +132,7 @@ def simulate(
             completed = pool.map(_worker, tasks)
             for done, (index, payload) in enumerate(completed, start=1):
                 _collect(results, coverage_stats, index, payload)
+                repeat_results[index] = payload[3]
                 if payload[2] is not None:
                     example = payload[2]
                 print(f"  completed subject {done}/{cfg.test_subjects}", flush=True)
@@ -126,6 +140,7 @@ def simulate(
         for done, task in enumerate(tasks, start=1):
             index, payload = _worker(task)
             _collect(results, coverage_stats, index, payload)
+            repeat_results[index] = payload[3]
             if payload[2] is not None:
                 example = payload[2]
             print(f"  completed subject {done}/{cfg.test_subjects}", flush=True)
@@ -149,6 +164,10 @@ def simulate(
         perturb_data.u,
     )
     print(f"\nSaved results to {path} ({time.time() - started:.0f} s)")
+    if calibration_repeats:
+        repeats_path = save_repeats(
+            Path(output_dir), cfg, repeat_results, calibration_repeats, tuple(repeat_sizes))
+        print(f"Saved calibration repeats to {repeats_path}")
 
     return {
         "results": results,
@@ -162,8 +181,33 @@ def simulate(
     }
 
 
+def save_repeats(output_dir: Path, cfg: Config, repeat_results: dict,
+                 calibration_repeats: int, repeat_sizes: tuple[int, ...]) -> Path:
+    """Write repeated calibration draws to their own file, never into the main one.
+
+    Arrays are (system, size, draw, model); draw 0 is the primary subset.
+    """
+    from perturbsim.evaluate import REPEAT_METRICS
+    order = sorted(repeat_results)
+    payload = {
+        f"repeat__{name}": np.stack([repeat_results[i]["metrics"][name] for i in order])
+        for name in REPEAT_METRICS
+    }
+    payload["repeatPerturbedShare"] = np.stack(
+        [repeat_results[i]["perturbedShare"] for i in order])
+    payload["repeatSizes"] = np.asarray(repeat_sizes)
+    payload["repeatCount"] = np.asarray(calibration_repeats)
+    payload["seedScheme"] = np.asarray(
+        "draw 0: primary seed 5000 + 100*system + (size index + 1); draws >= 1: "
+        "keyed_seed(run seed, 'calibration_repeat_indices', system, size, draw)")
+    payload["configJson"] = np.asarray(json.dumps(asdict(cfg), sort_keys=True))
+    path = Path(output_dir) / "calibration_repeats.npz"
+    np.savez_compressed(path, **payload)
+    return path
+
+
 def _collect(results: dict, coverage_stats: np.ndarray, index: int, payload) -> None:
-    metrics, coverage, _ = payload
+    metrics, coverage, _, _ = payload
     for name in METRIC_NAMES:
         results[name][index - 1] = metrics[name]
     coverage_stats[index - 1] = coverage
@@ -177,7 +221,7 @@ def draw_figures(cfg: Config, bundle: dict, output_dir: Path) -> None:
     make_main_figure(
         cfg, bundle["trainParams"], bundle["example"], Palette(), output_dir
     )
-    make_metrics_figure(cfg, summary, Palette(), output_dir)
+    make_metrics_figure(cfg, bundle["results"], Palette(), output_dir)
     make_coverage_figure(
         cfg,
         bundle["populationPassiveX"],
@@ -188,7 +232,8 @@ def draw_figures(cfg: Config, bundle: dict, output_dir: Path) -> None:
         output_dir,
     )
     table = write_summary_table(cfg, summary, output_dir)
-    print(f"Figures and {table.name} written to {output_dir}")
+    distribution = write_distribution_table(cfg, summary, output_dir)
+    print(f"Figures, {table.name} and {distribution.name} written to {output_dir}")
 
     # What a perfect model scores: any non-zero value is finite-sample noise.
     floor = monte_carlo_floor(cfg, bundle["testParams"])
@@ -228,6 +273,29 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="processes for the held-out evaluation; 0 or 1 runs serially",
     )
     parser.add_argument(
+        "--target-mode",
+        choices=TARGET_MODE_NAMES,
+        default=Config().target_mode,
+        help="supervision targets: analytical drift (default) or finite "
+        "differences of the simulated state",
+    )
+    parser.add_argument(
+        "--example-calibration-index", type=int, default=None,
+        help="calibration-size index of the example system in the Figure 3 layout "
+        "(default: the configured one, 20 evaluations)",
+    )
+    parser.add_argument(
+        "--calibration-repeats",
+        type=int,
+        default=0,
+        help="further calibration subsets per system at --repeat-sizes, written to "
+        "calibration_repeats.npz (the primary results are unchanged)",
+    )
+    parser.add_argument(
+        "--repeat-sizes", type=int, nargs="+", default=[2, 3, 5],
+        help="calibration sizes for --calibration-repeats (default: 2 3 5)",
+    )
+    parser.add_argument(
         "--quick",
         action="store_true",
         help="small run for checking the pipeline end to end, not for the manuscript",
@@ -238,7 +306,9 @@ def parse_args(argv=None) -> argparse.Namespace:
 def main(argv=None) -> int:
     args = parse_args(argv)
 
-    cfg = Config()
+    cfg = Config(target_mode=args.target_mode)
+    if args.example_calibration_index is not None:
+        cfg = replace(cfg, example_calibration_index=args.example_calibration_index)
     net = NetConfig()
     opt = OptConfig()
 
@@ -262,7 +332,8 @@ def main(argv=None) -> int:
     output_dir = Path(args.output_dir)
 
     if args.stage in ("all", "simulate"):
-        bundle = simulate(cfg, net, opt, output_dir, args.workers)
+        bundle = simulate(cfg, net, opt, output_dir, args.workers,
+                          args.calibration_repeats, tuple(args.repeat_sizes))
     else:
         bundle = load_results(output_dir / RESULTS_FILENAME, expected_cfg=cfg)
 

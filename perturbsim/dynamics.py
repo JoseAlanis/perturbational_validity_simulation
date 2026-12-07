@@ -126,6 +126,22 @@ def make_calibration_input(
     return np.clip(u, -limit, limit)
 
 
+def calibration_episode_input(
+    n_steps: int, cfg: Config, rng: np.random.Generator
+) -> np.ndarray:
+    """Input of one calibration episode under ``cfg.cal_input``.
+
+    The driven input is always drawn, so the generator advances identically in
+    both modes; the passive mode then sets the input to exactly zero. Passive
+    and driven episodes of a system therefore share their initial-state jitter
+    and process innovations and differ only in the input.
+    """
+    u = make_calibration_input(n_steps, cfg, rng)
+    if cfg.cal_input == "passive":
+        return np.zeros_like(u)
+    return u
+
+
 def simulate_subject(
     p: SubjectParams,
     u: np.ndarray,
@@ -152,6 +168,19 @@ def simulate_subject(
             x[t] + cfg.dt * drift + noise[t], -cfg.state_clip, cfg.state_clip
         )
     return x
+
+
+def simulate_calibration_episodes(
+    p: SubjectParams, cfg: Config, rng: np.random.Generator
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Calibration states and inputs, with alternating initial basins."""
+    states, inputs = [], []
+    for episode in range(cfg.calibration_episodes):
+        u = calibration_episode_input(cfg.test_steps, cfg, rng)
+        basin = -1.0 if episode % 2 == 0 else 1.0
+        states.append(simulate_subject(p, u, cfg, basin, rng))
+        inputs.append(u)
+    return states, inputs
 
 
 def rollout(
@@ -210,6 +239,20 @@ def simulate_ensemble(
             cfg.state_clip,
         )
     return x
+
+
+def drift_targets(
+    x: np.ndarray, u: np.ndarray, p: SubjectParams, cfg: Config
+) -> np.ndarray:
+    """Supervision targets for the transitions of one contiguous episode.
+
+    Aligned to ``(x[:-1], u[:-1])``. Oracle mode returns the analytical drift;
+    finite-difference mode returns the observed increments divided by ``dt``,
+    computed within the episode so no difference straddles two episodes.
+    """
+    if cfg.uses_oracle_drift:
+        return true_drift(x[:-1], u[:-1], p)
+    return np.diff(x) / cfg.dt
 
 
 def true_drift_fn(p: SubjectParams) -> DriftFn:
@@ -330,7 +373,7 @@ def generate_population_dataset_regime(
         else:
             model_u = trajectory_u[:-1]
 
-        if cfg.target_mode.lower() == "truedrift":
+        if cfg.uses_oracle_drift:
             y_now = true_drift(x_now, model_u, p)
         elif regime in {"state_coverage", "input_excitation"}:
             raise ValueError("identification controls require analytical drift targets")

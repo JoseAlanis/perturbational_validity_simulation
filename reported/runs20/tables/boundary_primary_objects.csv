@@ -1,0 +1,46 @@
+nCal,object,systemsOnBoundary,meanFractionOnBoundary
+2,Rollouts,12,0.7791
+2,Mean traj.,12,0.7067
+2,Occupancy,12,0.8316
+2,Response,12,0.7141
+2,Dose grid,12,0.7128
+3,Rollouts,9,0.7194
+3,Mean traj.,8,0.7499
+3,Occupancy,8,0.8251
+3,Response,9,0.5623
+3,Dose grid,10,0.5442
+5,Rollouts,1,0.9800
+5,Mean traj.,1,0.9792
+5,Occupancy,1,1.0000
+5,Response,1,0.9791
+5,Dose grid,2,0.4895
+8,Rollouts,0,
+8,Mean traj.,0,
+8,Occupancy,0,
+8,Response,0,
+8,Dose grid,0,
+12,Rollouts,0,
+12,Mean traj.,0,
+12,Occupancy,0,
+12,Response,0,
+12,Dose grid,0,
+20,Rollouts,0,
+20,Mean traj.,0,
+20,Occupancy,0,
+20,Response,0,
+20,Dose grid,0,
+35,Rollouts,0,
+35,Mean traj.,0,
+35,Occupancy,0,
+35,Response,0,
+35,Dose grid,0,
+60,Rollouts,0,
+60,Mean traj.,0,
+60,Occupancy,0,
+60,Response,0,
+60,Dose grid,0,
+100,Rollouts,0,
+100,Mean traj.,0,
+100,Occupancy,0,
+100,Response,0,
+100,Dose grid,0,

@@ -1,6 +1,8 @@
 
 %% Perturbational foundation-model simulation
 % Original sandbox for simulation purposes, by Hamidreza Jamalabadi.
+% This script is the original prototype. The Python package is the reference
+% implementation for the manuscript.
 % Saves simulation results and figures to ./results/matlab/.
 
 clear; close all; clc;

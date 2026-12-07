@@ -1,0 +1,10 @@
+nCal,scratch_any,scratch_boundaryFractionRollouts,scratch_boundaryFractionOccupancy,scratch_boundaryFractionResponse,scratch_boundaryFractionDose,scratch_boundaryFractionMeanTrajectory,passive_any,passive_boundaryFractionRollouts,passive_boundaryFractionOccupancy,passive_boundaryFractionResponse,passive_boundaryFractionDose,passive_boundaryFractionMeanTrajectory,perturbational_any,perturbational_boundaryFractionRollouts,perturbational_boundaryFractionOccupancy,perturbational_boundaryFractionResponse,perturbational_boundaryFractionDose,perturbational_boundaryFractionMeanTrajectory
+2,12,12,12,12,12,12,0,0,0,0,0,0,0,0,0,0,0,0
+3,10,9,8,9,10,8,0,0,0,0,0,0,0,0,0,0,0,0
+5,2,1,1,1,2,1,0,0,0,0,0,0,0,0,0,0,0,0
+8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+20,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+35,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+60,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+100,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

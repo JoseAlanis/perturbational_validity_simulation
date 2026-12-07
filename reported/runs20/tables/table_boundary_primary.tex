@@ -1,0 +1,46 @@
+\begin{table*}[!t]
+\caption{\textbf{State-boundary sensitivity for the primary run.}
+Every simulation clips the state at $|x|\leq2.3$. The true system and the two
+pretrained models never reached this boundary. The from-scratch cubic model
+reached it in 12, 10 and 2 of the 20 held-out systems at two, three and five
+calibration evaluations, and in none from eight onwards. Entries are mean errors
+after excluding those systems for all three models, with the number of systems
+kept in parentheses after the calibration size. Full-sample means are in
+Table~\ref{tab:supp-fig4-values}. Because the subset is selected by a property
+of one model's fit, the table shows whether the ranking persists among the
+remaining systems, not that the boundary convention leaves the full-sample
+values unaffected. Table~\ref{tab:supp-boundary-runs} gives the repeated runs.}
+\label{tab:supp-boundary}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{L{1.00}cccc}
+\toprule
+\textbf{Metric} & \textbf{$n_{\mathrm{cal}}$ (kept)} & \textbf{From scratch} & \textbf{Passive} & \textbf{Perturbational} \\
+\midrule
+Ensemble-mean trajectory RMSE & 2 (8) & 1.261 & 0.622 & 0.097 \\
+ & 3 (10) & 0.620 & 0.707 & 0.037 \\
+ & 5 (18) & 0.197 & 0.465 & 0.102 \\
+\addlinespace
+Controlled-flow RMSE & 2 (8) & 1.891 & 1.416 & 0.753 \\
+ & 3 (10) & 1.433 & 1.416 & 0.615 \\
+ & 5 (18) & 0.543 & 1.528 & 0.530 \\
+\addlinespace
+Occupancy JS divergence & 2 (8) & 0.506 & 0.401 & 0.176 \\
+ & 3 (10) & 0.300 & 0.383 & 0.067 \\
+ & 5 (18) & 0.178 & 0.378 & 0.067 \\
+\addlinespace
+Response JS divergence & 2 (8) & 0.507 & 0.447 & 0.211 \\
+ & 3 (10) & 0.472 & 0.474 & 0.232 \\
+ & 5 (18) & 0.164 & 0.513 & 0.094 \\
+\addlinespace
+Dose-transition RMSE & 2 (8) & 0.533 & 0.665 & 0.367 \\
+ & 3 (10) & 0.601 & 0.544 & 0.322 \\
+ & 5 (18) & 0.251 & 0.627 & 0.150 \\
+\addlinespace
+Attractor-location error & 2 (8) & 1.909 & 0.844 & 0.122 \\
+ & 3 (10) & 1.158 & 0.738 & 0.159 \\
+ & 5 (18) & 0.284 & 0.688 & 0.191 \\
+\bottomrule
+\end{tabularx}
+\end{table*}

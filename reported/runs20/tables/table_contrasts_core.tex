@@ -1,0 +1,44 @@
+\begin{table*}[!t]
+\caption{\textbf{Paired contrasts of perturbational pretraining across twenty runs, oracle targets.}
+Entries are the mean over runs of the run-level paired difference,
+perturbational minus comparator, with a 95\% $t$ interval over the twenty runs
+in brackets. Negative values favour perturbational pretraining. Each
+run-level difference is first averaged over the 20 held-out systems of the run,
+which share calibration samples and evaluation innovations across models.
+Run counts, ratio intervals and the contrasts for the out-of-support pulse of
+amplitude 3.00 accompany the code output. Values in parentheses after metric
+names are pulse amplitudes.}
+\label{tab:supp-contrasts-oracle}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccc}
+\toprule
+\textbf{Comparator} & \textbf{$n_{\mathrm{cal}}=2$} & \textbf{$n_{\mathrm{cal}}=5$} & \textbf{$n_{\mathrm{cal}}=20$} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Controlled-flow RMSE}} \\
+Passive, embedding only & $-1.61$ [$-1.68$, $-1.53$] & $-1.65$ [$-1.74$, $-1.57$] & $-1.66$ [$-1.75$, $-1.57$] \\
+Passive, full adaptation & $-1.37$ [$-1.53$, $-1.20$] & $-1.16$ [$-1.36$, $-0.97$] & $-0.96$ [$-1.16$, $-0.77$] \\
+Cubic from scratch & $-1.64$ [$-1.72$, $-1.57$] & $0.13$ [$0.09$, $0.17$] & $0.47$ [$0.45$, $0.48$] \\
+MLP from scratch & $-1.52$ [$-1.57$, $-1.46$] & $-1.31$ [$-1.36$, $-1.26$] & $-0.54$ [$-0.58$, $-0.50$] \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Landscape RMSE}} \\
+Passive, embedding only & $-0.68$ [$-0.87$, $-0.49$] & $-0.65$ [$-0.83$, $-0.48$] & $-0.58$ [$-0.75$, $-0.40$] \\
+Passive, full adaptation & $-0.42$ [$-0.50$, $-0.35$] & $-0.43$ [$-0.50$, $-0.36$] & $-0.29$ [$-0.35$, $-0.23$] \\
+Cubic from scratch & $-0.64$ [$-0.74$, $-0.54$] & $-0.05$ [$-0.07$, $-0.03$] & $0.09$ [$0.09$, $0.10$] \\
+MLP from scratch & $-0.35$ [$-0.41$, $-0.28$] & $-0.78$ [$-0.85$, $-0.70$] & $-0.17$ [$-0.20$, $-0.14$] \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Response divergence (2.25)}} \\
+Passive, embedding only & $-0.381$ [$-0.405$, $-0.357$] & $-0.497$ [$-0.519$, $-0.475$] & $-0.551$ [$-0.575$, $-0.527$] \\
+Passive, full adaptation & $-0.350$ [$-0.393$, $-0.306$] & $-0.368$ [$-0.443$, $-0.293$] & $-0.335$ [$-0.423$, $-0.247$] \\
+Cubic from scratch & $-0.377$ [$-0.397$, $-0.357$] & $-0.048$ [$-0.062$, $-0.035$] & $0.028$ [$0.025$, $0.032$] \\
+MLP from scratch & $-0.400$ [$-0.420$, $-0.381$] & $-0.321$ [$-0.338$, $-0.303$] & $-0.066$ [$-0.076$, $-0.056$] \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Transition-probability error (2.25)}} \\
+Passive, embedding only & $-0.522$ [$-0.585$, $-0.458$] & $-0.584$ [$-0.646$, $-0.522$] & $-0.668$ [$-0.741$, $-0.594$] \\
+Passive, full adaptation & $-0.460$ [$-0.520$, $-0.400$] & $-0.310$ [$-0.383$, $-0.238$] & $-0.248$ [$-0.332$, $-0.164$] \\
+Cubic from scratch & $-0.561$ [$-0.617$, $-0.506$] & $-0.090$ [$-0.110$, $-0.069$] & $0.009$ [$-0.001$, $0.020$] \\
+MLP from scratch & $-0.451$ [$-0.517$, $-0.385$] & $-0.349$ [$-0.396$, $-0.301$] & $-0.062$ [$-0.078$, $-0.046$] \\
+\bottomrule
+\end{tabular*}
+\end{table*}
